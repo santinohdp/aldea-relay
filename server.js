@@ -43,8 +43,6 @@ const wss = new WebSocketServer({ server: servidorHttp, maxPayload: MAX_MENSAJE 
 wss.on("connection", (ws) => {
   ws.sala = null;
   ws.rol = null;
-  ws.vivo = true;
-  ws.on("pong", () => { ws.vivo = true; });
 
   ws.on("message", (dato, esBinario) => {
     // Mensajes binarios del juego: se reenvían tal cual al otro jugador.
@@ -71,6 +69,7 @@ wss.on("connection", (ws) => {
       const codigo = codigoNuevo();
       const sala = { codigo, host: ws, guest: null };
       salas.set(codigo, sala);
+      console.log(new Date().toISOString(), "sala creada", codigo, "salas activas:", salas.size);
       ws.sala = sala;
       ws.rol = 1;
       enviarJson(ws, { t: "sala", codigo, id: 1 });
@@ -81,6 +80,7 @@ wss.on("connection", (ws) => {
       const codigo = String(msg.codigo || "").trim().toUpperCase();
       const sala = salas.get(codigo);
       if (!sala || !sala.host || sala.host.readyState !== 1) {
+        console.log(new Date().toISOString(), "intento de unirse a sala inexistente", codigo);
         enviarJson(ws, { t: "error", msg: "No existe una sala con ese código." });
         return;
       }
@@ -89,6 +89,7 @@ wss.on("connection", (ws) => {
         return;
       }
       sala.guest = ws;
+      console.log(new Date().toISOString(), "invitado unido a", codigo);
       ws.sala = sala;
       ws.rol = 2;
       enviarJson(ws, { t: "ok", id: 2 });
@@ -97,27 +98,23 @@ wss.on("connection", (ws) => {
     }
   });
 
-  ws.on("close", () => {
+  ws.on("close", (_codigoCierre) => {
     const sala = ws.sala;
     if (!sala) return;
     const otro = otroDe(ws);
     enviarJson(otro, { t: "salio" });
     // Si se va cualquiera de los dos, la sala termina.
+    console.log(new Date().toISOString(), "conexion cerrada en sala", sala.codigo, "rol", ws.rol, "codigo", _codigoCierre);
     salas.delete(sala.codigo);
     ws.sala = null;
   });
 });
 
-// Ping cada 25 s para que Railway no corte conexiones inactivas.
-// Si un cliente no responde, se cierra.
+// Ping cada 25 s solo para mantener viva la conexión frente a Render.
+// NO se cierra a nadie por no responder: la sala termina únicamente cuando la conexión se cierra de verdad.
 const latido = setInterval(() => {
   for (const ws of wss.clients) {
-    if (!ws.vivo) {
-      ws.terminate();
-      continue;
-    }
-    ws.vivo = false;
-    ws.ping();
+    if (ws.readyState === 1) ws.ping();
   }
 }, 25000);
 
